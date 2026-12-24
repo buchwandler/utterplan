@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import json
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import tomlkit
 
+from utterplan import compile_document
 from utterplan._document_service import (
     DocumentCompileStart,
     _compile_document_service,
@@ -49,6 +51,59 @@ def _report(path: Path) -> dict[str, object]:
 def _plan_text(path: Path) -> str:
     plan = FlowPlan.load(path)
     return " ".join(segment.text for unit in plan.flow for segment in unit.segments)
+
+
+def _flow_signature(plan: FlowPlan) -> tuple[tuple[object, ...], ...]:
+    return tuple(
+        (
+            segment.text,
+            segment.language.casefold(),
+            tuple(
+                (token.start, token.end, token.surface(segment.text), token.lemma)
+                for token in segment.tokens
+            ),
+            segment.directives,
+            tuple(
+                (item.start, item.end, item.source, item.kind, item.rule)
+                for item in segment.replacements
+            ),
+        )
+        for unit in plan.flow
+        for segment in unit.segments
+    )
+
+
+def test_authored_id_and_art_overrides_match_direct_ssmd_compilation(tmp_path: Path) -> None:
+    source_text = (
+        'Because [ID]{sub="I D"} and [ART]{sub="A R T"} then [bonjour]{lang="fr"} finally.'
+    )
+    config = replace(_config(), text_preparation="ssmd")
+    root = _workspace(tmp_path, text=source_text)
+
+    direct = compile_document(_ssmd(source_text), input_format="ssmd", config=config).plan
+    result = _compile_document_service(root, planner_config=config)
+
+    assert result.exit_code == 0
+    bundled = FlowPlan.load(result.plan_path)
+    assert _flow_signature(bundled) == _flow_signature(direct)
+    speech_text = " ".join(segment.text for unit in bundled.flow for segment in unit.segments)
+    assert "I D" in speech_text
+    assert "A R T" in speech_text
+    spelled = [
+        segment
+        for unit in bundled.flow
+        for segment in unit.segments
+        if segment.text in {"I D", "A R T"}
+    ]
+    assert len(spelled) == 2
+    assert all(segment.directives.say_as is not None for segment in spelled)
+    assert all(segment.directives.say_as.interpret_as == "characters" for segment in spelled)
+    assert any(segment.language.casefold() == "fr" for segment in bundled.flow[0].segments)
+    assert all(
+        replacement.surface(segment.text) == segment.text
+        for segment in spelled
+        for replacement in segment.replacements
+    )
 
 
 def test_compile_document_bundle_writes_default_plan_and_one_item_report_without_source_changes(

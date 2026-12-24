@@ -9,6 +9,7 @@ import pytest
 from renderplan import PausePolicy, PlanningPolicy, RenderProfile, RoleProfile
 from renderplan import codec as renderplan_codec
 
+from utterplan import compile_document
 from utterplan._book_service import BookServiceError, compile_book, render_book
 from utterplan.bundle import BundleServiceError, compile_bundle, render_bundle
 from utterplan.bundle_inspection import inspect_bundle_compile, inspect_bundle_projection
@@ -16,6 +17,27 @@ from utterplan.bundle_role_inventory import load_bundle_role_inventory, sha256_f
 from utterplan.config import LinguisticsConfig, PlannerConfig
 from utterplan.model import FlowPlan
 from utterplan.ssmd_bundle import load_ssmd_bundle
+
+
+def _flow_signature(plan: FlowPlan) -> tuple[tuple[object, ...], ...]:
+    return tuple(
+        (
+            segment.text,
+            segment.language.casefold(),
+            tuple(
+                (token.start, token.end, token.surface(segment.text), token.lemma)
+                for token in segment.tokens
+            ),
+            segment.directives,
+            tuple(
+                (item.start, item.end, item.source, item.kind, item.rule)
+                for item in segment.replacements
+            ),
+        )
+        for unit in plan.flow
+        for segment in unit.segments
+    )
+
 
 DOCUMENT_FIXTURE = Path(__file__).parent / "fixtures/document-bundle-v1/story.ssmd-bundle"
 
@@ -67,6 +89,31 @@ def _planner_config() -> PlannerConfig:
         text_preparation="identity",
         linguistics=LinguisticsConfig(use_spacy=False),
     )
+
+
+def test_plain_and_book_bundle_id_pronunciation_match_with_equivalent_preparation(
+    tmp_path: Path,
+) -> None:
+    source_texts = {
+        5: "ID IDs I.D. ART NASA WORLD id.",
+        6: "The ID's label and IDs' labels.",
+    }
+    root = _book(tmp_path / "parity.ssmd-bundle")
+    for number, text in source_texts.items():
+        source = root / "chapters" / f"chapter-{number:04d}.ssmd.md"
+        source.write_text(
+            f'---\nssmd_version: "0.9"\nlanguage: en-US\n---\n{text}\n',
+            encoding="utf-8",
+        )
+
+    config = replace(_planner_config(), text_preparation="spokenform")
+    result = compile_bundle(root, planner_config=config)
+
+    assert result.exit_code == 0
+    for number, text in source_texts.items():
+        direct = compile_document(text, input_format="plain", config=config).plan
+        bundle_plan = FlowPlan.load(root / "utterplan" / f"chapter-{number:04d}.utterplan.toml")
+        assert _flow_signature(bundle_plan) == _flow_signature(direct)
 
 
 def _profile(path: Path, *, voice: str = "test") -> RenderProfile:

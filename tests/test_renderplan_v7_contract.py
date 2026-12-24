@@ -1375,6 +1375,28 @@ def test_model_token_capacity_is_not_interpreted_by_utterplan() -> None:
     assert error.value.code == "renderplan.capacity.metric"
 
 
+def test_id_plural_and_dotted_spellings_project_without_inventing_say_as_controls() -> None:
+    source = "ID IDs I.D. id."
+    compiled = compile_document(
+        source,
+        input_format="plain",
+        config=PlannerConfig(
+            language="en-US",
+            document_format="plain",
+            text_preparation="spokenform",
+        ),
+    )
+    rendered = build_render_plan(compiled.plan, _profile())
+    speech = [item for item in rendered.flow if isinstance(item, SpeechItem)]
+
+    assert len(speech) == 1
+    assert speech[0].text == "I D I Ds I D id."
+    assert all(0 <= start < end <= len(speech[0].text) for start, end in speech[0].tokens.span)
+    controls = [control for control in speech[0].controls if control.name == "say_as"]
+    assert len(controls) == 1
+    assert speech[0].text[controls[0].start : controls[0].end] == "I D"
+
+
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
