@@ -446,7 +446,7 @@ def _space_tokens(text: str) -> tuple[TokenView, ...]:
     return tuple(TokenView(match.start(), match.end()) for match in re.finditer(r"\S+", text))
 
 
-def test_failed_parenthetical_request_replans_without_closing_parenthetical_pause() -> None:
+def test_failed_parenthetical_request_replans_preserves_entry_and_exit_pauses() -> None:
     host = "The host group already contains enough words "
     aside = "(this aside contains enough lexical words)"
     continuation = " and this continuation has many words for a safe token split."
@@ -481,7 +481,7 @@ def test_failed_parenthetical_request_replans_without_closing_parenthetical_paus
         profile_id=None,
     )
     index, profile, previous = _build_previous(plan, profile)
-    assert [item.text for item in previous.speech] == [host, aside + continuation]
+    assert [item.text for item in previous.speech] == [host, aside, continuation]
     failed = previous.speech[1]
 
     flow = replan_flow(index, profile, previous, _preflight(previous, profile, (failed,)))
@@ -496,6 +496,7 @@ def test_failed_parenthetical_request_replans_without_closing_parenthetical_paus
     assert [item.reason for item in flow if isinstance(item, PauseItem)] == [
         "parenthetical",
         "capacity",
+        "parenthetical",
         "sentence",
     ]
-    assert sum(item.reason == "parenthetical" for item in flow if isinstance(item, PauseItem)) == 1
+    assert sum(item.reason == "parenthetical" for item in flow if isinstance(item, PauseItem)) == 2

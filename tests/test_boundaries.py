@@ -1,7 +1,14 @@
 import pytest
 
 from tests.compiler_helpers import CompilerTestPlanner as UtterancePlanner
-from utterplan import BoundaryKind, FlowSegment, PauseIntent, PlannerConfig
+from utterplan import (
+    BoundaryKind,
+    FlowPlan,
+    FlowSegment,
+    PauseIntent,
+    PlannerConfig,
+)
+from utterplan import UtterancePlanner as PublicUtterancePlanner
 from utterplan.boundaries import canonicalize_boundary_kinds, validate_canonical_boundary_kinds
 from utterplan.model import PlanSegment
 
@@ -27,6 +34,33 @@ def test_medial_parenthetical_boundaries_use_spoken_coordinates_and_anchors():
     assert [event.attrs["semantic_boundary_id"] for event in events] == [
         item.id for item in semantic
     ]
+
+
+@pytest.mark.parametrize("text_preparation", ("spokenform", "identity"))
+def test_comma_segmented_parenthetical_edges_survive_flowplan_v7_roundtrip(
+    text_preparation: str,
+) -> None:
+    text = "A slightly more intelligent appliance (I can tell, I can always tell) and the idea seemed unlikely."
+    config = PlannerConfig(language="en-us", text_preparation=text_preparation)
+    compiled = UtterancePlanner(config).plan(text)
+    flow_plan = PublicUtterancePlanner(config).plan(text)
+    restored = FlowPlan.from_toml(flow_plan.to_toml())
+
+    parenthetical = [event for event in compiled.boundaries if event.kind == "parenthetical"]
+    assert [event.position for event in parenthetical] == [text.index("("), text.index(")") + 1]
+    assert all(event.origin == "phrasplit" for event in parenthetical)
+    assert all(segment.pause_before is None and segment.pause_after is None for segment in compiled.segments)
+    edge_positions: list[int] = []
+    position = 0
+    for unit in flow_plan.flow:
+        for segment in unit.segments:
+            if "parenthetical" in segment.boundary_before:
+                edge_positions.append(position)
+            position += len(segment.text)
+
+    assert edge_positions == [text.index("("), text.index(")") + 1]
+    assert restored == flow_plan
+    assert restored.plan_id == flow_plan.plan_id
 
 
 def test_parenthetical_boundary_keeps_phrasplit_origin():

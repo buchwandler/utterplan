@@ -37,6 +37,17 @@ def test_parenthetical_opportunities_are_present_without_pause_policy():
     assert resumed.pause_before is None
 
 
+def test_comma_segmented_parenthetical_edges_remain_opportunities_not_authored_pauses():
+    text = "A slightly more intelligent appliance (I can tell, I can always tell) and the idea seemed unlikely."
+    plan = _planner().plan(text)
+
+    parenthetical = [event for event in plan.boundaries if event.kind == "parenthetical"]
+    assert [event.position for event in parenthetical] == [text.index("("), text.index(")") + 1]
+    assert all(event.origin == "phrasplit" for event in parenthetical)
+    assert all(segment.pause_before is None and segment.pause_after is None for segment in plan.segments)
+    assert any(segment.boundary_after == ("clause",) for segment in plan.segments)
+
+
 def test_authored_none_coexists_with_sentence_boundary():
     plan = _planner().plan("Hello. ...n World.")
     first = next(segment for segment in plan.segments if segment.text == "Hello.")

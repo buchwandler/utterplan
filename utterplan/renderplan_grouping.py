@@ -37,6 +37,7 @@ ParentheticalPhase: TypeAlias = Literal["open", "close", "ambiguous"]
 
 _MIN_PARENTHETICAL_HOST_LEXICAL_TOKENS = 4
 _MIN_PARENTHETICAL_ASIDE_LEXICAL_TOKENS = 4
+_MIN_PARENTHETICAL_CONTINUATION_LEXICAL_TOKENS = 3
 _PARENTHETICAL_WORD_PATTERN = re.compile(r"[^\W_]+(?:['’][^\W_]+)*", re.UNICODE)
 _PARENTHETICAL_OPEN_SURFACES = frozenset("([{")
 _PARENTHETICAL_CLOSE_SURFACES = frozenset(")]}")
@@ -55,6 +56,7 @@ def group_initial_plan(
     group_state: tuple[str, str, str, RoleProfile] | None = None
     refs = index.ordered_refs
 
+    parenthetical_aside_counts, continuation_counts = _parenthetical_projection_facts(index, profile)
     def close_group(
         *,
         planning_level: str | None = None,
@@ -143,6 +145,9 @@ def group_initial_plan(
                     left=left,
                     right=segment,
                     authored_none_only=authored_none_only,
+                    edge_position=position,
+                    aside_lexical_counts=parenthetical_aside_counts,
+                    continuation_lexical_count=continuation_counts[position],
                 )
             )
             should_close = (
@@ -303,68 +308,62 @@ def _parenthetical_phase(left: FlowSegment, right: FlowSegment) -> Parenthetical
     return "ambiguous"
 
 
-def _first_punctuation_phase(segment: FlowSegment, *, leading: bool) -> ParentheticalPhase | None:
-    tokens = segment.tokens if leading else reversed(segment.tokens)
-    for token in tokens:
-        surface = token.surface(segment.text)
-        if _is_punctuation_token(token, surface):
-            return _phase_from_token(token, surface, leading=leading)
+def _edge_bracket_position(segment: FlowSegment, *, leading: bool) -> tuple[int, str] | None:
+    text = segment.text
+    position = 0 if leading else len(text) - 1
+    step = 1 if leading else -1
+    while 0 <= position < len(text):
+        character = text[position]
+        if character.isspace():
+            position += step
+            continue
+        if not unicodedata.category(character).startswith("P"):
+            return None
+        if character in _PARENTHETICAL_OPEN_SURFACES | _PARENTHETICAL_CLOSE_SURFACES:
+            return position, character
+        position += step
+    return None
 
-    surface = segment.text.lstrip() if leading else segment.text.rstrip()
-    if not surface:
+
+def _first_punctuation_phase(segment: FlowSegment, *, leading: bool) -> ParentheticalPhase | None:
+    edge = _edge_bracket_position(segment, leading=leading)
+    if edge is None:
         return None
-    bracket = surface[0] if leading else surface[-1]
+    position, bracket = edge
+    token = next(
+        (item for item in segment.tokens if item.start <= position < item.end),
+        None,
+    )
+    if token is not None:
+        phase = _phase_from_token(token, token.surface(segment.text), bracket=bracket)
+        if phase is not None:
+            return phase
     if bracket in _PARENTHETICAL_OPEN_SURFACES:
         return "open"
-    if bracket in _PARENTHETICAL_CLOSE_SURFACES:
-        return "close"
-    return None
+    return "close"
 
 
 def _last_punctuation_phase(segment: FlowSegment) -> ParentheticalPhase | None:
     return _first_punctuation_phase(segment, leading=False)
 
 
-def _is_punctuation_token(token: TokenView, surface: str) -> bool:
-    morph = token.morph or ""
-    if token.tag in {"-LRB-", "-RRB-"} or "PunctSide=Ini" in morph or "PunctSide=Fin" in morph:
-        return True
-    if token.pos is not None and token.pos.strip() == "PUNCT":
-        return True
-    value = surface.strip()
-    if not value:
-        return False
-    if value[0] in _PARENTHETICAL_OPEN_SURFACES or value[-1] in _PARENTHETICAL_CLOSE_SURFACES:
-        return True
-    return all(unicodedata.category(character).startswith("P") for character in value)
-
-
 def _phase_from_token(
-    token: TokenView, surface: str, *, leading: bool
+    token: TokenView, surface: str, *, bracket: str
 ) -> ParentheticalPhase | None:
-    signals: set[str] = set()
-    morph = token.morph or ""
+    bracket_phase: Literal["open", "close"] = "open" if bracket in _PARENTHETICAL_OPEN_SURFACES else "close"
+    morph = set((token.morph or "").split("|"))
+    signals: set[Literal["open", "close"]] = set()
     if token.tag == "-LRB-" or "PunctSide=Ini" in morph:
         signals.add("open")
     if token.tag == "-RRB-" or "PunctSide=Fin" in morph:
         signals.add("close")
-    if signals == {"open"}:
-        return "open"
-    if signals == {"close"}:
-        return "close"
-    if len(signals) > 1:
+    if len(signals) > 1 or (signals and bracket_phase not in signals):
         return "ambiguous"
-
-    value = surface.strip()
-    if not value:
+    if signals:
+        return next(iter(signals))
+    if bracket not in surface:
         return None
-    bracket = value[0] if leading else value[-1]
-    if bracket in _PARENTHETICAL_OPEN_SURFACES:
-        return "open"
-    if bracket in _PARENTHETICAL_CLOSE_SURFACES:
-        return "close"
-    return None
-
+    return bracket_phase
 
 def _lexical_token_count(text: str, tokens: Sequence[TokenView]) -> int:
     if not tokens:
@@ -394,23 +393,175 @@ def _group_lexical_token_count(index: SourceSegmentIndex, source: Sequence[Sourc
     return count
 
 
+def _parenthetical_projection_facts(
+    index: SourceSegmentIndex, profile: RenderProfile
+) -> tuple[dict[tuple[int, ParentheticalPhase], int], tuple[int, ...]]:
+    refs = index.ordered_refs
+    count = len(refs)
+    if not count or not _parenthetical_pause_enabled(profile):
+        return {}, (0,) * count
+
+    segment_counts = tuple(
+        _lexical_token_count(ref.segment.text, ref.segment.tokens)
+        if ref.segment.directives.audio is None
+        else 0
+        for ref in refs
+    )
+    barriers = [True] * count
+    for edge_position in range(1, count):
+        left_ref = refs[edge_position - 1]
+        right_ref = refs[edge_position]
+        left = left_ref.segment
+        right = right_ref.segment
+        edge_kinds = _boundary_kinds(left, right)
+        boundary = _structural_boundary_kind(edge_kinds)
+        barrier = (
+            left.directives.audio is not None
+            or right.directives.audio is not None
+            or not left.text
+            or not right.text
+            or (
+                boundary != "none"
+                and _policy_splits(profile.planning.split, boundary)
+            )
+        )
+        if not barrier:
+            left_state = _effective_state(left, left_ref, profile)
+            right_state = _effective_state(right, right_ref, profile)
+            barrier = left_state[:3] != right_state[:3]
+        if not barrier:
+            barrier = _has_timed_or_named(_pause_intent(left.pause_after, left_ref.locator)) or (
+                _has_timed_or_named(_pause_intent(right.pause_before, right_ref.locator))
+            )
+        barriers[edge_position] = barrier
+
+    continuation_barriers = barriers.copy()
+    for edge_position in range(1, count):
+        if _parenthetical_phase(refs[edge_position - 1].segment, refs[edge_position].segment) == "open":
+            continuation_barriers[edge_position] = True
+
+    continuation_counts = [0] * count
+    for segment_position in range(count - 1, -1, -1):
+        continuation_counts[segment_position] = segment_counts[segment_position]
+        next_position = segment_position + 1
+        if next_position < count and not continuation_barriers[next_position]:
+            continuation_counts[segment_position] += continuation_counts[next_position]
+    opening_edges: dict[tuple[int, int], int] = {}
+    closing_edges: dict[tuple[int, int], int] = {}
+    for edge_position in range(1, count):
+        left = refs[edge_position - 1].segment
+        right = refs[edge_position].segment
+        if "parenthetical" not in _boundary_kinds(left, right):
+            continue
+        open_edge = _edge_bracket_position(right, leading=True)
+        if open_edge is not None and _first_punctuation_phase(right, leading=True) == "open":
+            opening_edges[(edge_position, open_edge[0])] = edge_position
+        close_edge = _edge_bracket_position(left, leading=False)
+        if close_edge is not None and _last_punctuation_phase(left) == "close":
+            closing_edges[(edge_position - 1, close_edge[0])] = edge_position
+
+    prefix_counts = [0]
+    for segment_count in segment_counts:
+        prefix_counts.append(prefix_counts[-1] + segment_count)
+    barrier_prefix = [0]
+    for barrier in barriers:
+        barrier_prefix.append(barrier_prefix[-1] + int(barrier))
+
+    aside_counts: dict[tuple[int, ParentheticalPhase], int] = {}
+    bracket_stack: list[tuple[str, int, int]] = []
+    matching_open = {")": "(", "]": "[", "}": "{"
+    }
+    matching_close = {opening: closing for closing, opening in matching_open.items()}
+    for segment_position, ref in enumerate(refs):
+        if segment_position and barriers[segment_position]:
+            bracket_stack.clear()
+        for char_position, character in enumerate(ref.segment.text):
+            if character in matching_close:
+                bracket_stack.append((character, segment_position, char_position))
+                continue
+            if character not in matching_open or not bracket_stack:
+                continue
+            opening, opening_position, opening_char_position = bracket_stack[-1]
+            if matching_open[character] != opening:
+                bracket_stack.clear()
+                continue
+            bracket_stack.pop()
+            open_edge_position = opening_edges.get((opening_position, opening_char_position))
+            close_edge_position = closing_edges.get((segment_position, char_position))
+            if open_edge_position is None and close_edge_position is None:
+                continue
+            barrier_count = barrier_prefix[segment_position + 1] - barrier_prefix[opening_position + 1]
+            if barrier_count:
+                continue
+            if opening_position == segment_position:
+                aside_count = _lexical_token_count_in_range(
+                    refs[opening_position].segment,
+                    opening_char_position,
+                    char_position + 1,
+                )
+            else:
+                aside_count = _lexical_token_count_in_range(
+                    refs[opening_position].segment,
+                    opening_char_position,
+                    len(refs[opening_position].segment.text),
+                )
+                aside_count += prefix_counts[segment_position] - prefix_counts[opening_position + 1]
+                aside_count += _lexical_token_count_in_range(
+                    refs[segment_position].segment, 0, char_position + 1
+                )
+            if open_edge_position is not None:
+                aside_counts[(open_edge_position, "open")] = aside_count
+            if close_edge_position is not None:
+                aside_counts[(close_edge_position, "close")] = aside_count
+
+    return aside_counts, tuple(continuation_counts)
+
+
+def _lexical_token_count_in_range(segment: FlowSegment, start: int, end: int) -> int:
+    text = segment.text[start:end]
+    tokens = tuple(
+        replace(token, start=token.start - start, end=token.end - start)
+        for token in segment.tokens
+        if token.start >= start and token.end <= end
+    )
+    return _lexical_token_count(text, tokens)
+
 def _parenthetical_policy_splits(
+
     *,
     index: SourceSegmentIndex,
     profile: RenderProfile,
     group_source: Sequence[SourceSpan],
     left: FlowSegment,
     right: FlowSegment,
+    edge_position: int,
+    aside_lexical_counts: dict[tuple[int, ParentheticalPhase], int],
+    continuation_lexical_count: int,
     authored_none_only: bool,
 ) -> bool:
     if not _parenthetical_pause_enabled(profile) or authored_none_only:
         return False
-    if _parenthetical_phase(left, right) != "open":
+    phase = _parenthetical_phase(left, right)
+    if phase not in {"open", "close"}:
         return False
-    if _group_lexical_token_count(index, group_source) < _MIN_PARENTHETICAL_HOST_LEXICAL_TOKENS:
-        return False
-    return _lexical_token_count(right.text, right.tokens) >= _MIN_PARENTHETICAL_ASIDE_LEXICAL_TOKENS
 
+    group_count = _group_lexical_token_count(index, group_source)
+    aside_count = aside_lexical_counts.get((edge_position, phase))
+    if aside_count is None:
+        aside_text = right.text if phase == "open" else left.text
+        aside_tokens = right.tokens if phase == "open" else left.tokens
+        aside_count = _lexical_token_count(aside_text, aside_tokens)
+
+    if phase == "open":
+        return (
+            group_count >= _MIN_PARENTHETICAL_HOST_LEXICAL_TOKENS
+            and aside_count >= _MIN_PARENTHETICAL_ASIDE_LEXICAL_TOKENS
+        )
+    return (
+        group_count >= _MIN_PARENTHETICAL_ASIDE_LEXICAL_TOKENS
+        and aside_count >= _MIN_PARENTHETICAL_ASIDE_LEXICAL_TOKENS
+        and continuation_lexical_count >= _MIN_PARENTHETICAL_CONTINUATION_LEXICAL_TOKENS
+    )
 
 def _policy_splits(policy: str, boundary: str) -> bool:
     if boundary == "voice_change":

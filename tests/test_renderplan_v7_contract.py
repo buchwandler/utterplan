@@ -34,7 +34,7 @@ from utterplan import (
     compile_document,
 )
 from utterplan.hashing import V5_FLOW_HASH_SCHEMA, V6_FLOW_HASH_SCHEMA
-from utterplan.renderplan_grouping import group_initial_plan
+from utterplan.renderplan_grouping import _parenthetical_phase, group_initial_plan
 from utterplan.renderplan_projection import (
     RenderPlanProjectionError,
     build_source_index,
@@ -363,6 +363,61 @@ def _token_views(
     return tuple(tokens)
 
 
+@pytest.mark.parametrize(
+    ("left_text", "right_text", "expected", "fallback_tokens"),
+    (
+        ("the appliance ", "(I can tell)", "open", False),
+        ("(I can tell)", " and the idea", "close", False),
+        ("(I can tell),", " and the idea", "close", False),
+        ("(I can tell) ,", " and the idea", "close", False),
+        ("(I can tell).", " and the idea", "close", False),
+        ("(I can tell)\"", " and the idea", "close", False),
+        ("(I can tell)", " and another (remark)", "close", False),
+        ("ordinary text", " another (remark)", "ambiguous", False),
+        ("(first aside)", "(second aside)", "open", False),
+        ("(I can tell)", " and the idea", "close", True),
+    ),
+)
+def test_parenthetical_orientation_uses_only_adjacent_punctuation_cluster(
+    left_text: str, right_text: str, expected: str, fallback_tokens: bool
+) -> None:
+    left = FlowSegment(
+        left_text,
+        "en-US",
+        tokens=_token_views(
+            left_text,
+            include_pos=not fallback_tokens,
+            bracket_metadata=not fallback_tokens,
+        ),
+        boundary_after=("parenthetical",),
+    )
+    right = FlowSegment(
+        right_text,
+        "en-US",
+        tokens=_token_views(
+            right_text,
+            include_pos=not fallback_tokens,
+            bracket_metadata=not fallback_tokens,
+        ),
+        boundary_before=("parenthetical",),
+    )
+
+    assert _parenthetical_phase(left, right) == expected
+
+
+def test_generic_quote_metadata_does_not_create_bracket_orientation() -> None:
+    left_text = '"aside"'
+    left = FlowSegment(
+        left_text,
+        "en-US",
+        tokens=(TokenView(0, len(left_text), pos="PUNCT", morph="PunctSide=Fin"),),
+        boundary_after=("parenthetical",),
+    )
+    right = FlowSegment(" continuation", "en-US", boundary_before=("parenthetical",))
+
+    assert _parenthetical_phase(left, right) == "ambiguous"
+
+
 def _parenthetical_plan(
     *,
     entry_pause: PauseIntent | None = None,
@@ -445,6 +500,114 @@ def _inline_parenthetical_plan(
                         tokens=_token_views(
                             continuation, include_pos=include_pos, bracket_metadata=bracket_metadata
                         ),
+                        boundary_before=("parenthetical",),
+                        boundary_after=("sentence",),
+                    ),
+                )
+            ),
+        ),
+    )
+
+
+def _segmented_parenthetical_plan(
+    *,
+    host: str = "A slightly more intelligent appliance ",
+    aside_start: str = "(I can tell, ",
+    aside_end: str = "I can always tell)",
+    continuation_start: str = " and the idea ",
+    continuation_end: str = "seemed unlikely.",
+    entry_pause: PauseIntent | None = None,
+    exit_pause: PauseIntent | None = None,
+) -> FlowPlan:
+    return FlowPlan(
+        language="en-US",
+        flow=(
+            FlowUnit(
+                (
+                    FlowSegment(
+                        host,
+                        "en-US",
+                        tokens=_token_views(host),
+                        pause_after=entry_pause,
+                        boundary_after=("parenthetical",),
+                    ),
+                    FlowSegment(
+                        aside_start,
+                        "en-US",
+                        tokens=_token_views(aside_start),
+                        boundary_before=("parenthetical",),
+                        boundary_after=("clause",),
+                    ),
+                    FlowSegment(
+                        aside_end,
+                        "en-US",
+                        tokens=_token_views(aside_end),
+                        pause_after=exit_pause,
+                        boundary_before=("clause",),
+                        boundary_after=("parenthetical",),
+                    ),
+                    FlowSegment(
+                        continuation_start,
+                        "en-US",
+                        tokens=_token_views(continuation_start),
+                        boundary_before=("parenthetical",),
+                        boundary_after=("clause",),
+                    ),
+                    FlowSegment(
+                        continuation_end,
+                        "en-US",
+                        tokens=_token_views(continuation_end),
+                        boundary_before=("clause",),
+                        boundary_after=("sentence",),
+                    ),
+                )
+            ),
+        ),
+    )
+
+
+def _nested_parenthetical_plan() -> FlowPlan:
+    host = "The host considers the appliance "
+    outer_prefix = "(an outer explanation has enough words "
+    inner_aside = "(I can tell, I can always tell)"
+    outer_tail = " and the idea seemed unlikely)"
+    continuation = " before deciding."
+    return FlowPlan(
+        language="en-US",
+        flow=(
+            FlowUnit(
+                (
+                    FlowSegment(
+                        host,
+                        "en-US",
+                        tokens=_token_views(host),
+                        boundary_after=("parenthetical",),
+                    ),
+                    FlowSegment(
+                        outer_prefix,
+                        "en-US",
+                        tokens=_token_views(outer_prefix),
+                        boundary_before=("parenthetical",),
+                        boundary_after=("parenthetical",),
+                    ),
+                    FlowSegment(
+                        inner_aside,
+                        "en-US",
+                        tokens=_token_views(inner_aside),
+                        boundary_before=("parenthetical",),
+                        boundary_after=("parenthetical",),
+                    ),
+                    FlowSegment(
+                        outer_tail,
+                        "en-US",
+                        tokens=_token_views(outer_tail),
+                        boundary_before=("parenthetical",),
+                        boundary_after=("parenthetical",),
+                    ),
+                    FlowSegment(
+                        continuation,
+                        "en-US",
+                        tokens=_token_views(continuation),
                         boundary_before=("parenthetical",),
                         boundary_after=("sentence",),
                     ),
@@ -575,7 +738,34 @@ def test_short_parenthetical_edges_remain_joined_and_preserve_request_fidelity(
     assert _group(plan, profile) == flow
 
 
-def test_exact_problem_sentence_keeps_both_host_continuations_in_request() -> None:
+def test_nested_parenthetical_inner_exit_uses_matching_stored_edges() -> None:
+    plan = _nested_parenthetical_plan()
+    flow = _group(plan, _profile(pauses={"parenthetical": 180, "sentence": 500}))
+
+    speech = [item for item in flow if isinstance(item, SpeechItem)]
+    pauses = [item for item in flow if isinstance(item, PauseItem)]
+
+    assert [item.text for item in speech] == [
+        "The host considers the appliance ",
+        "(an outer explanation has enough words ",
+        "(I can tell, I can always tell)",
+        " and the idea seemed unlikely) before deciding.",
+    ]
+    assert [item.semantic_end for item in speech] == [
+        "parenthetical",
+        "parenthetical",
+        "parenthetical",
+        "sentence",
+    ]
+    assert [(item.duration_ms, item.reason) for item in pauses] == [
+        (180, "parenthetical"),
+        (180, "parenthetical"),
+        (180, "parenthetical"),
+        (500, "sentence"),
+    ]
+
+
+def test_exact_problem_sentence_splits_substantial_entries_and_exits() -> None:
     plan = _target_parenthetical_plan()
     profile = _profile(pauses={"parenthetical": 180, "sentence": 500})
 
@@ -588,13 +778,16 @@ def test_exact_problem_sentence_keeps_both_host_continuations_in_request() -> No
     expected = [
         "The cameras spotted more human activity on a platform two levels above us, "
         "a scramble of workers ",
-        "(probably the real workers) trying to get to a lift tube and a few workers ",
-        "(the security humans pretending to be workers) holding them back.",
+        "(probably the real workers)",
+        " trying to get to a lift tube and a few workers ",
+        "(the security humans pretending to be workers)",
+        " holding them back.",
     ]
 
     assert [item.text for item in speech] == expected
-    assert len(speech) == 3
     assert [item.semantic_end for item in speech] == [
+        "parenthetical",
+        "parenthetical",
         "parenthetical",
         "parenthetical",
         "sentence",
@@ -602,10 +795,10 @@ def test_exact_problem_sentence_keeps_both_host_continuations_in_request() -> No
     assert [(item.duration_ms, item.reason) for item in pauses] == [
         (180, "parenthetical"),
         (180, "parenthetical"),
+        (180, "parenthetical"),
+        (180, "parenthetical"),
         (500, "sentence"),
     ]
-    assert not any(item.text.startswith(" trying") for item in speech)
-    assert not any(item.text.startswith(" holding them back") for item in speech)
     index = build_source_index(plan)
     assert all(item.text == index.text_for(item.source) for item in speech)
     assert all(
@@ -614,11 +807,14 @@ def test_exact_problem_sentence_keeps_both_host_continuations_in_request() -> No
         for item in speech
     )
     assert [
-        [(control.start, control.end, control.name) for control in item.controls] for item in speech
+        [(control.start, control.end, control.name) for control in item.controls]
+        for item in speech
     ] == [
         [],
         [(0, len("(probably the real workers)"), "emphasis")],
+        [],
         [(0, len("(the security humans pretending to be workers)"), "emphasis")],
+        [],
     ]
 
 
@@ -635,17 +831,21 @@ def test_short_inline_asides_are_not_automatically_isolated(aside: str) -> None:
     assert [item.reason for item in flow if isinstance(item, PauseItem)] == ["sentence"]
 
 
-def test_short_host_does_not_trigger_substantial_aside_split() -> None:
+def test_short_host_suppresses_entry_but_substantial_exit_still_splits() -> None:
     plan = _inline_parenthetical_plan("I ", "(probably the real worker)", " will finish the job.")
     flow = _group(plan, _profile(pauses={"parenthetical": 180, "sentence": 500}))
 
     assert [item.text for item in flow if isinstance(item, SpeechItem)] == [
-        "I (probably the real worker) will finish the job."
+        "I (probably the real worker)",
+        " will finish the job.",
     ]
-    assert [item.reason for item in flow if isinstance(item, PauseItem)] == ["sentence"]
+    assert [item.reason for item in flow if isinstance(item, PauseItem)] == [
+        "parenthetical",
+        "sentence",
+    ]
 
 
-def test_substantial_open_edge_splits_once_and_close_edge_joins_continuation() -> None:
+def test_substantial_parenthetical_entry_and_exit_split_once_each() -> None:
     plan = _inline_parenthetical_plan(
         "The host group has enough words ",
         "(this aside has enough words)",
@@ -656,12 +856,37 @@ def test_substantial_open_edge_splits_once_and_close_edge_joins_continuation() -
 
     assert [item.text for item in speech] == [
         "The host group has enough words ",
-        "(this aside has enough words) continues the sentence.",
+        "(this aside has enough words)",
+        " continues the sentence.",
     ]
     assert [item.reason for item in flow if isinstance(item, PauseItem)] == [
         "parenthetical",
+        "parenthetical",
         "sentence",
     ]
+
+def test_multisegment_parenthetical_and_continuation_counts_restore_exit_pause() -> None:
+    plan = _segmented_parenthetical_plan()
+    profile = _profile(pauses={"parenthetical": 180, "sentence": 500})
+
+    flow = _group(plan, profile)
+    render_plan = build_render_plan(plan, profile)
+    render_plan.validate_against_profile(profile)
+    speech = [item for item in flow if isinstance(item, SpeechItem)]
+    pauses = [item for item in flow if isinstance(item, PauseItem)]
+
+    assert [item.text for item in speech] == [
+        "A slightly more intelligent appliance ",
+        "(I can tell, I can always tell)",
+        " and the idea seemed unlikely.",
+    ]
+    assert [(item.duration_ms, item.reason) for item in pauses] == [
+        (180, "parenthetical"),
+        (180, "parenthetical"),
+        (500, "sentence"),
+    ]
+    assert all(item.text == build_source_index(plan).text_for(item.source) for item in speech)
+    assert render_plan.flow == flow == _group(plan, profile)
 
 
 def test_lexical_count_fallback_uses_token_surfaces_without_pos() -> None:
@@ -676,7 +901,13 @@ def test_lexical_count_fallback_uses_token_surfaces_without_pos() -> None:
 
     assert [item.text for item in flow if isinstance(item, SpeechItem)] == [
         "A host group contains enough words ",
-        "(this aside has enough words) continues the sentence.",
+        "(this aside has enough words)",
+        " continues the sentence.",
+    ]
+    assert [item.reason for item in flow if isinstance(item, PauseItem)] == [
+        "parenthetical",
+        "parenthetical",
+        "sentence",
     ]
 
 
@@ -736,9 +967,11 @@ def test_adjacent_parenthetical_open_wins_over_previous_close() -> None:
     assert [item.text for item in flow if isinstance(item, SpeechItem)] == [
         "The initial host has enough words ",
         "(alpha beta gamma delta)",
-        "(epsilon zeta eta theta) continues the sentence.",
+        "(epsilon zeta eta theta)",
+        " continues the sentence.",
     ]
     assert [item.reason for item in flow if isinstance(item, PauseItem)] == [
+        "parenthetical",
         "parenthetical",
         "parenthetical",
         "sentence",
@@ -765,7 +998,7 @@ def test_parenthetical_policy_is_disabled_by_none_mode() -> None:
     assert not any(isinstance(item, PauseItem) and item.reason == "parenthetical" for item in flow)
 
 
-def test_authored_none_suppresses_eligible_automatic_open_split() -> None:
+def test_authored_none_at_entry_suppresses_only_automatic_entry_split() -> None:
     plan = _inline_parenthetical_plan(
         "The host group has enough words ",
         "(this aside has enough words)",
@@ -775,9 +1008,49 @@ def test_authored_none_suppresses_eligible_automatic_open_split() -> None:
     flow = _group(plan, _profile(pauses={"parenthetical": 180, "sentence": 500}))
 
     assert [item.text for item in flow if isinstance(item, SpeechItem)] == [
-        "The host group has enough words (this aside has enough words) continues the sentence."
+        "The host group has enough words (this aside has enough words)",
+        " continues the sentence.",
     ]
-    assert [item.reason for item in flow if isinstance(item, PauseItem)] == ["sentence"]
+    assert [item.reason for item in flow if isinstance(item, PauseItem)] == [
+        "parenthetical",
+        "sentence",
+    ]
+
+def test_tiny_continuation_does_not_trigger_automatic_exit_split() -> None:
+    plan = _inline_parenthetical_plan(
+        "The host group has enough words ",
+        "(this aside has enough words)",
+        " and",
+    )
+    flow = _group(plan, _profile(pauses={"parenthetical": 180, "sentence": 500}))
+
+    assert [item.text for item in flow if isinstance(item, SpeechItem)] == [
+        "The host group has enough words ",
+        "(this aside has enough words) and",
+    ]
+    assert [item.reason for item in flow if isinstance(item, PauseItem)] == [
+        "parenthetical",
+        "sentence",
+    ]
+
+
+def test_authored_none_at_exit_suppresses_only_automatic_exit_split() -> None:
+    plan = _inline_parenthetical_plan(
+        "The host group has enough words ",
+        "(this aside has enough words)",
+        " continues the sentence.",
+        exit_pause=PauseIntent("none"),
+    )
+    flow = _group(plan, _profile(pauses={"parenthetical": 180, "sentence": 500}))
+
+    assert [item.text for item in flow if isinstance(item, SpeechItem)] == [
+        "The host group has enough words ",
+        "(this aside has enough words) continues the sentence.",
+    ]
+    assert [item.reason for item in flow if isinstance(item, PauseItem)] == [
+        "parenthetical",
+        "sentence",
+    ]
 
 
 def test_authored_breaks_still_split_parenthetical_entry_or_close() -> None:
@@ -825,7 +1098,7 @@ def test_authored_timed_pause_on_close_splits_despite_automatic_close_suppressio
     ]
 
 
-def test_parenthetical_zero_duration_still_splits_eligible_open_edge() -> None:
+def test_parenthetical_zero_duration_splits_eligible_entry_and_exit() -> None:
     plan = _inline_parenthetical_plan(
         "The host group has enough words ",
         "(this aside has enough words)",
@@ -835,9 +1108,11 @@ def test_parenthetical_zero_duration_still_splits_eligible_open_edge() -> None:
 
     assert [item.text for item in flow if isinstance(item, SpeechItem)] == [
         "The host group has enough words ",
-        "(this aside has enough words) continues the sentence.",
+        "(this aside has enough words)",
+        " continues the sentence.",
     ]
     assert [(item.duration_ms, item.reason) for item in flow if isinstance(item, PauseItem)] == [
+        (0, "parenthetical"),
         (0, "parenthetical"),
         (500, "sentence"),
     ]
@@ -854,13 +1129,14 @@ def test_authored_timed_pause_on_eligible_open_keeps_exact_duration() -> None:
 
     assert [item.text for item in flow if isinstance(item, SpeechItem)] == [
         "The host group has enough words ",
-        "(this aside has enough words) continues the sentence.",
+        "(this aside has enough words)",
+        " continues the sentence.",
     ]
     assert [(item.duration_ms, item.reason) for item in flow if isinstance(item, PauseItem)] == [
         (350, "timed"),
+        (180, "parenthetical"),
         (500, "sentence"),
     ]
-
 
 def test_coincident_paragraph_and_parenthetical_edge_resolves_once() -> None:
     edge = ("paragraph", "parenthetical")
@@ -946,14 +1222,17 @@ def test_voice_change_owns_coincident_parenthetical_entry_boundary() -> None:
 
     assert [item.text for item in flow if isinstance(item, SpeechItem)] == [
         host,
-        aside + continuation,
+        aside,
+        continuation,
     ]
     assert [item.semantic_end for item in flow if isinstance(item, SpeechItem)] == [
         "voice_change",
+        "parenthetical",
         "sentence",
     ]
     assert [item.reason for item in flow if isinstance(item, PauseItem)] == [
         "voice_change",
+        "parenthetical",
         "sentence",
     ]
 

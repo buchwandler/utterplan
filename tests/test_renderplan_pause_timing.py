@@ -195,6 +195,16 @@ def test_zero_baseline_voice_change_and_unknown_boundary_are_not_adapted() -> No
     assert other.duration_ms == 503
 
 
+@pytest.mark.parametrize("mode", ("fixed", "natural", "engaging"))
+def test_parenthetical_pause_duration_remains_fixed_for_all_timing_modes(mode: str) -> None:
+    context = _context("A very long aside with many words…", boundary="parenthetical")
+    decision = resolve_automatic_pause_duration(503, context, PauseTimingConfig(mode))
+
+    assert decision.base_ms == 503
+    assert decision.duration_ms == 503
+    assert decision.factor_permille == 1000
+
+
 def test_config_rejects_unknown_mode_and_resolver_requires_integer_baseline() -> None:
     with pytest.raises(ValueError, match="unsupported pause timing mode"):
         PauseTimingConfig("dramatic")  # type: ignore[arg-type]
