@@ -44,7 +44,9 @@ def test_comma_segmented_parenthetical_edges_remain_opportunities_not_authored_p
     parenthetical = [event for event in plan.boundaries if event.kind == "parenthetical"]
     assert [event.position for event in parenthetical] == [text.index("("), text.index(")") + 1]
     assert all(event.origin == "phrasplit" for event in parenthetical)
-    assert all(segment.pause_before is None and segment.pause_after is None for segment in plan.segments)
+    assert all(
+        segment.pause_before is None and segment.pause_after is None for segment in plan.segments
+    )
     assert any(segment.boundary_after == ("clause",) for segment in plan.segments)
 
 

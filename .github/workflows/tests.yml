@@ -47,7 +47,7 @@ jobs:
           # referencing 0.36+ uses TypeVar(default=...) unavailable in typing_extensions 4.0.
           python -m pip install pytest jsonschema "exceptiongroup==1.2.2" "referencing<0.36"
           python -m pip install \
-            "phrasplit==0.3.9" \
+            "phrasplit==0.3.10" \
             "ssmd==0.9.3" \
             "ttsready==0.2.3" \
             "spokenform==0.4.5" \
@@ -117,7 +117,7 @@ jobs:
               "utterplan/schemas/v4.schema.json",
           }
           expected_ranges = {
-              "phrasplit": ("0.3.9", "0.4"),
+              "phrasplit": ("0.3.10", "0.4"),
               "ssmd": ("0.9.3", "0.10"),
               "ttsready": ("0.2.3", "0.3"),
               "renderplan": ("0.2.1", "0.3"),

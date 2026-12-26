@@ -1,0 +1,78 @@
+schema_version: 1
+object_type: commit_audit_sheet
+versioning:
+  schema_version: 1
+  revision: 1
+release_version: 0.6.20
+git_base_ref: v0.6.19
+git_base_sha: 7d57f83640c1e7cdefa03c581d980ef11d3923f0
+git_head_ref: HEAD
+git_head_sha: 8487c10ff1a345184b03762b53917a9d4eeb080b
+git_range: 7d57f83640c1e7cdefa03c581d980ef11d3923f0..8487c10ff1a345184b03762b53917a9d4eeb080b
+commit_count: 3
+rows:
+  - sha: 0c7251e9cf1a1c7595f9bc2a6096584b42fc66ff
+    source_ref: git:0c7251e9cf1a1c7595f9bc2a6096584b42fc66ff
+    short_sha: 0c7251e
+    changed_paths:
+      - .ledger/conceptledger/.ledger-project.toml
+      - .ledger/conceptledger/config.toml
+      - .ledger/ledger.toml
+      - .ledger/planledger/.ledger-project.toml
+      - .ledger/planledger/config.toml
+      - tests/test_bundle_document_compile.py
+      - tests/test_bundle_services.py
+      - tests/test_renderplan_v7_contract.py
+    stats:
+      files_changed: 8
+      insertions: 163
+      deletions: 0
+    inspected: false
+    inspected_paths: []
+    observed_behavior: ""
+    public_impact: unknown
+    decision: needs_review
+    stale: false
+    evidence_subject: "test: add test for ID case"
+  - sha: 9bdbd495cdbacd01f57c59a0c704581672c69a19
+    source_ref: git:9bdbd495cdbacd01f57c59a0c704581672c69a19
+    short_sha: 9bdbd49
+    changed_paths:
+      - .ledger/releaseledger/data/ledgers/main/events/events.jsonl
+      - .ledger/releaseledger/data/ledgers/main/releases/0.6.20/entries/entry-0001.md
+      - .ledger/releaseledger/data/ledgers/main/releases/0.6.20/release.md
+      - docs/changelog.md
+      - docs/pause-timing-architecture.md
+      - tests/test_boundaries.py
+      - tests/test_pauses.py
+      - tests/test_renderplan_pause_timing.py
+      - tests/test_renderplan_replan.py
+      - tests/test_renderplan_v7_contract.py
+      - utterplan/renderplan_grouping.py
+    stats:
+      files_changed: 11
+      insertions: 633
+      deletions: 75
+    inspected: false
+    inspected_paths: []
+    observed_behavior: ""
+    public_impact: unknown
+    decision: needs_review
+    stale: false
+    evidence_subject: "feat: better rendering grouping"
+  - sha: 8487c10ff1a345184b03762b53917a9d4eeb080b
+    source_ref: git:8487c10ff1a345184b03762b53917a9d4eeb080b
+    short_sha: 8487c10
+    changed_paths:
+      - pyproject.toml
+    stats:
+      files_changed: 1
+      insertions: 1
+      deletions: 1
+    inspected: false
+    inspected_paths: []
+    observed_behavior: ""
+    public_impact: unknown
+    decision: needs_review
+    stale: false
+    evidence_subject: "chore: update dep"

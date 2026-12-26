@@ -371,7 +371,7 @@ def _token_views(
         ("(I can tell),", " and the idea", "close", False),
         ("(I can tell) ,", " and the idea", "close", False),
         ("(I can tell).", " and the idea", "close", False),
-        ("(I can tell)\"", " and the idea", "close", False),
+        ('(I can tell)"', " and the idea", "close", False),
         ("(I can tell)", " and another (remark)", "close", False),
         ("ordinary text", " another (remark)", "ambiguous", False),
         ("(first aside)", "(second aside)", "open", False),
@@ -807,8 +807,7 @@ def test_exact_problem_sentence_splits_substantial_entries_and_exits() -> None:
         for item in speech
     )
     assert [
-        [(control.start, control.end, control.name) for control in item.controls]
-        for item in speech
+        [(control.start, control.end, control.name) for control in item.controls] for item in speech
     ] == [
         [],
         [(0, len("(probably the real workers)"), "emphasis")],
@@ -864,6 +863,7 @@ def test_substantial_parenthetical_entry_and_exit_split_once_each() -> None:
         "parenthetical",
         "sentence",
     ]
+
 
 def test_multisegment_parenthetical_and_continuation_counts_restore_exit_pause() -> None:
     plan = _segmented_parenthetical_plan()
@@ -1016,6 +1016,7 @@ def test_authored_none_at_entry_suppresses_only_automatic_entry_split() -> None:
         "sentence",
     ]
 
+
 def test_tiny_continuation_does_not_trigger_automatic_exit_split() -> None:
     plan = _inline_parenthetical_plan(
         "The host group has enough words ",
@@ -1137,6 +1138,7 @@ def test_authored_timed_pause_on_eligible_open_keeps_exact_duration() -> None:
         (180, "parenthetical"),
         (500, "sentence"),
     ]
+
 
 def test_coincident_paragraph_and_parenthetical_edge_resolves_once() -> None:
     edge = ("paragraph", "parenthetical")

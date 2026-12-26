@@ -49,7 +49,10 @@ def test_comma_segmented_parenthetical_edges_survive_flowplan_v7_roundtrip(
     parenthetical = [event for event in compiled.boundaries if event.kind == "parenthetical"]
     assert [event.position for event in parenthetical] == [text.index("("), text.index(")") + 1]
     assert all(event.origin == "phrasplit" for event in parenthetical)
-    assert all(segment.pause_before is None and segment.pause_after is None for segment in compiled.segments)
+    assert all(
+        segment.pause_before is None and segment.pause_after is None
+        for segment in compiled.segments
+    )
     edge_positions: list[int] = []
     position = 0
     for unit in flow_plan.flow:

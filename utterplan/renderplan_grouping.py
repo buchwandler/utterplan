@@ -56,7 +56,10 @@ def group_initial_plan(
     group_state: tuple[str, str, str, RoleProfile] | None = None
     refs = index.ordered_refs
 
-    parenthetical_aside_counts, continuation_counts = _parenthetical_projection_facts(index, profile)
+    parenthetical_aside_counts, continuation_counts = _parenthetical_projection_facts(
+        index, profile
+    )
+
     def close_group(
         *,
         planning_level: str | None = None,
@@ -347,10 +350,10 @@ def _last_punctuation_phase(segment: FlowSegment) -> ParentheticalPhase | None:
     return _first_punctuation_phase(segment, leading=False)
 
 
-def _phase_from_token(
-    token: TokenView, surface: str, *, bracket: str
-) -> ParentheticalPhase | None:
-    bracket_phase: Literal["open", "close"] = "open" if bracket in _PARENTHETICAL_OPEN_SURFACES else "close"
+def _phase_from_token(token: TokenView, surface: str, *, bracket: str) -> ParentheticalPhase | None:
+    bracket_phase: Literal["open", "close"] = (
+        "open" if bracket in _PARENTHETICAL_OPEN_SURFACES else "close"
+    )
     morph = set((token.morph or "").split("|"))
     signals: set[Literal["open", "close"]] = set()
     if token.tag == "-LRB-" or "PunctSide=Ini" in morph:
@@ -364,6 +367,7 @@ def _phase_from_token(
     if bracket not in surface:
         return None
     return bracket_phase
+
 
 def _lexical_token_count(text: str, tokens: Sequence[TokenView]) -> int:
     if not tokens:
@@ -420,10 +424,7 @@ def _parenthetical_projection_facts(
             or right.directives.audio is not None
             or not left.text
             or not right.text
-            or (
-                boundary != "none"
-                and _policy_splits(profile.planning.split, boundary)
-            )
+            or (boundary != "none" and _policy_splits(profile.planning.split, boundary))
         )
         if not barrier:
             left_state = _effective_state(left, left_ref, profile)
@@ -437,7 +438,10 @@ def _parenthetical_projection_facts(
 
     continuation_barriers = barriers.copy()
     for edge_position in range(1, count):
-        if _parenthetical_phase(refs[edge_position - 1].segment, refs[edge_position].segment) == "open":
+        if (
+            _parenthetical_phase(refs[edge_position - 1].segment, refs[edge_position].segment)
+            == "open"
+        ):
             continuation_barriers[edge_position] = True
 
     continuation_counts = [0] * count
@@ -469,8 +473,7 @@ def _parenthetical_projection_facts(
 
     aside_counts: dict[tuple[int, ParentheticalPhase], int] = {}
     bracket_stack: list[tuple[str, int, int]] = []
-    matching_open = {")": "(", "]": "[", "}": "{"
-    }
+    matching_open = {")": "(", "]": "[", "}": "{"}
     matching_close = {opening: closing for closing, opening in matching_open.items()}
     for segment_position, ref in enumerate(refs):
         if segment_position and barriers[segment_position]:
@@ -490,7 +493,9 @@ def _parenthetical_projection_facts(
             close_edge_position = closing_edges.get((segment_position, char_position))
             if open_edge_position is None and close_edge_position is None:
                 continue
-            barrier_count = barrier_prefix[segment_position + 1] - barrier_prefix[opening_position + 1]
+            barrier_count = (
+                barrier_prefix[segment_position + 1] - barrier_prefix[opening_position + 1]
+            )
             if barrier_count:
                 continue
             if opening_position == segment_position:
@@ -526,8 +531,8 @@ def _lexical_token_count_in_range(segment: FlowSegment, start: int, end: int) ->
     )
     return _lexical_token_count(text, tokens)
 
-def _parenthetical_policy_splits(
 
+def _parenthetical_policy_splits(
     *,
     index: SourceSegmentIndex,
     profile: RenderProfile,
@@ -562,6 +567,7 @@ def _parenthetical_policy_splits(
         and aside_count >= _MIN_PARENTHETICAL_ASIDE_LEXICAL_TOKENS
         and continuation_lexical_count >= _MIN_PARENTHETICAL_CONTINUATION_LEXICAL_TOKENS
     )
+
 
 def _policy_splits(policy: str, boundary: str) -> bool:
     if boundary == "voice_change":
