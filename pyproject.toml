@@ -12,7 +12,7 @@ license = {file = "LICENSE"}
 authors = [{name = "Holger Nahrstaedt", email = "nahrstaedt@gmail.com"}]
 keywords = ["tts", "text-to-speech", "ssmd", "speech markup"]
 dependencies = [
-  "phrasplit>=0.3.9,<0.4",
+  "phrasplit>=0.3.10,<0.4",
   "ssmd>=0.9.3,<0.10",
   "ttsready>=0.2.3,<0.3",
   "typing_extensions>=4.0",
