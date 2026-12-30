@@ -19,6 +19,7 @@ from renderplan import (
 )
 
 from utterplan import (
+    EmphasisDirective,
     FlowPlan,
     FlowSegment,
     FlowUnit,
@@ -183,6 +184,34 @@ def test_replan_replaces_only_failed_occurrence_and_preserves_later_id() -> None
     ).with_identity()
     assert rebuilt.plan_id != previous.plan_id
 
+
+def test_replan_preserves_emphasis_controls_and_text_order() -> None:
+    text = "one two three four"
+    plan = _plan(
+        FlowSegment(
+            text,
+            "en-US",
+            tokens=(TokenView(0, 3), TokenView(4, 7), TokenView(8, 13), TokenView(14, 18)),
+            directives=SegmentDirectives(emphasis=EmphasisDirective("strong")),
+            boundary_after=("sentence",),
+        )
+    )
+    index, profile, previous = _build_previous(plan, _profile())
+    failed = previous.speech[0]
+
+    flow = replan_flow(index, profile, previous, _preflight(previous, profile, (failed,)))
+    children = _speech_text(flow)
+
+    assert len(children) == 2
+    assert "".join(item.text for item in children) == failed.text == text
+    assert all(
+        len(item.controls) == 1
+        and item.controls[0].name == "emphasis"
+        and item.controls[0].params == {"level": "strong"}
+        and item.controls[0].start == 0
+        and item.controls[0].end == len(item.text)
+        for item in children
+    )
 
 def test_replan_preserves_parenthetical_semantic_end_on_last_clause_child() -> None:
     head = "The preceding host has enough words "
